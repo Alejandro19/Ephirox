@@ -259,18 +259,28 @@ export async function resolveDeletionRequest(id: string): Promise<ClientDetail> 
 }
 
 // Extiende/corrige el vencimiento del plan a mano (admin) — mismo endpoint
-// que ya usa el webhook de Stripe para activar un pago, pero con fechas
-// explícitas en vez de derivarlas de una duración de 30/90 días.
-export async function renewPlan(id: string, input: { planStartDate: string; planEndDate: string }): Promise<ClientDetail> {
+// que ya usa el webhook de Stripe para activar un pago. Dos formas, tal
+// como las valida el backend (RenewPlanPatchSchema, packages/shared-types):
+// fechas explícitas (cualquier rango) o una duración de 30/90 días desde
+// HOY (mismo criterio que un pago real: el cliente renueva y su plan
+// arranca de nuevo a partir de hoy, no se le suma a lo que ya tenía).
+export async function renewPlan(
+  id: string,
+  input: { planStartDate: string; planEndDate: string } | { durationDays: 30 | 90 }
+): Promise<ClientDetail> {
+  const body =
+    'durationDays' in input
+      ? { duration_days: input.durationDays }
+      : { plan_start_date: input.planStartDate, plan_end_date: input.planEndDate };
   const res = await fetch(`${API_BASE_URL}/api/clients/${id}/renew-plan`, {
     method: 'PATCH',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ plan_start_date: input.planStartDate, plan_end_date: input.planEndDate }),
+    body: JSON.stringify(body),
   });
-  const body = await res.json();
-  if (!body.success) throw new Error(body.error || 'Error al renovar el plan.');
-  return body.client;
+  const resBody = await res.json();
+  if (!resBody.success) throw new Error(resBody.error || 'Error al renovar el plan.');
+  return resBody.client;
 }
 
 export async function saveClientType(id: string, clientType: string): Promise<ClientDetail> {

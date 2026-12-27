@@ -119,6 +119,7 @@ export default function AdminClientDetail({ clientId }: { clientId: string }) {
   const [renewStart, setRenewStart] = useState("");
   const [renewEnd, setRenewEnd] = useState("");
   const [renewingPlan, setRenewingPlan] = useState(false);
+  const [renewingDuration, setRenewingDuration] = useState<30 | 90 | null>(null);
   const [labPanels, setLabPanels] = useState<LabPanel[]>([]);
   const [approvingBaseline, setApprovingBaseline] = useState(false);
   const [approvingWearable, setApprovingWearable] = useState(false);
@@ -260,6 +261,16 @@ export default function AdminClientDetail({ clientId }: { clientId: string }) {
     } finally { setRenewingPlan(false); }
   };
 
+  const handleRenewDuration = async (days: 30 | 90) => {
+    setRenewingDuration(days);
+    try {
+      setClient(await renewPlan(clientId, { durationDays: days }));
+      showToast(`Membresía renovada por ${days} días desde hoy.`, "success");
+    } catch (e: unknown) {
+      showToast(e instanceof Error ? e.message : "Error.", "error");
+    } finally { setRenewingDuration(null); }
+  };
+
   const handleApproveBaseline = async () => {
     setApprovingBaseline(true);
     try { setClient(await approveBaseline(clientId)); showToast("Baseline aprobado.", "success"); }
@@ -367,13 +378,30 @@ export default function AdminClientDetail({ clientId }: { clientId: string }) {
 
       {/* Membresía card */}
       <div style={cardStyle}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
             <h3 style={cardTitleStyle}>Membresía</h3>
             {!showRenewForm && (
-              <button onClick={handleOpenRenewForm}
-                style={{ ...pillButtonStyle, border: "1px solid var(--eph-line-2)",
-                  background: "transparent", color: "var(--eph-body)" }}>
-                Extender membresía</button>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {/* Mismo criterio que un pago real (ver activatePaidPlan,
+                    consumido hoy por el webhook de Stripe): renovar arranca
+                    el plan desde hoy por 30/90 días, no le suma a lo que
+                    ya tenía — así reactiva una membresía vencida las veces
+                    que haga falta, igual que si el cliente hubiera pagado. */}
+                <button onClick={() => handleRenewDuration(30)} disabled={renewingDuration != null}
+                  style={{ ...pillButtonStyle, border: "1px solid var(--eph-line-2)",
+                    background: "transparent", color: "var(--eph-body)",
+                    cursor: renewingDuration != null ? "not-allowed" : "pointer" }}>
+                  {renewingDuration === 30 ? "Renovando…" : "+30 días"}</button>
+                <button onClick={() => handleRenewDuration(90)} disabled={renewingDuration != null}
+                  style={{ ...pillButtonStyle, border: "1px solid var(--eph-line-2)",
+                    background: "transparent", color: "var(--eph-body)",
+                    cursor: renewingDuration != null ? "not-allowed" : "pointer" }}>
+                  {renewingDuration === 90 ? "Renovando…" : "+90 días"}</button>
+                <button onClick={handleOpenRenewForm}
+                  style={{ ...pillButtonStyle, border: "1px solid var(--eph-line-2)",
+                    background: "transparent", color: "var(--eph-body)" }}>
+                  Fecha específica</button>
+              </div>
             )}
           </div>
           {showRenewForm && (
