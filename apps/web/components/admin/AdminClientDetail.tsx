@@ -29,6 +29,7 @@ import {
 } from "../../lib/personal-info-client";
 import { putPersonalInfo } from "../../lib/onboarding-client";
 import { listLabPanels, type LabPanel } from "../../lib/lab-panels-client";
+import { getMetricas, DISPOSITIVO_LABELS, type Dispositivo } from "../../lib/wearable-client";
 import { MENTORING_CARGO_TYPES, MENTORING_SECTORS } from "@latribu/shared-types";
 import { showToast } from "../layout/AppShell";
 import { OnboardingSummaryAccordion } from "./OnboardingSummaryAccordion";
@@ -71,6 +72,19 @@ function formatDateEs(iso: string): string {
   return new Date(iso).toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" });
 }
 
+// `fecha` de wearable_metricas es un date puro ("YYYY-MM-DD"), no un
+// timestamp — hay que anclarlo a medianoche LOCAL (no UTC) antes de
+// formatear, o en cualquier zona horaria detrás de UTC (Bogotá incluida)
+// se muestra un día antes del real. Mismo truco que ya usa ClientRestPanel.
+function formatFechaWearable(fecha: string): string {
+  return new Date(`${fecha}T00:00:00`).toLocaleDateString("es-ES", { day: "2-digit", month: "2-digit", year: "numeric" });
+}
+
+function formatMinutosWearable(min: number | null): string {
+  if (min == null) return "—";
+  return `${Math.floor(min / 60)}h ${min % 60}m`;
+}
+
 const PAYMENT_STATUS_LABELS: Record<string, string> = { pending: "Pendiente", succeeded: "Aprobado", failed: "Rechazado" };
 
 // Concatena paquete + plazo en un solo campo legible, ej. "12 clases / 3
@@ -84,6 +98,65 @@ function formatPlanDetail(payment: { packageSize: number | null; durationMonths:
 // mecanismo de recordatorio, solo un dato para la conversación 1:1.
 function daysSince(iso: string): number {
   return Math.floor((Date.now() - new Date(iso).getTime()) / (1000 * 60 * 60 * 24));
+}
+
+const WEARABLE_TABLE_HEADERS = ["Fecha", "Dispositivo", "Sueño total", "Sueño score", "FC reposo", "HRV", "Recovery", "Readiness", "Pasos"];
+
+// Tabla cruda de wearable_metricas (sin importar qué dispositivo la generó)
+// para que el admin pueda comparar, día contra día, qué tan fidedigna es la
+// sincronización — a diferencia de los paneles del cliente, acá se muestran
+// filas aunque vengan de un dispositivo que hoy ya no está conectado.
+function WearableRecordsCard({ clientId }: { clientId: string }) {
+  const [dias, setDias] = useState(30);
+  const { data, isLoading } = useSWR(["wearable-metricas-admin", clientId, dias], () => getMetricas(clientId, dias));
+  const registros = data?.data ?? [];
+
+  return (
+    <div style={cardStyle}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14, flexWrap: "wrap", gap: 10 }}>
+        <h3 style={{ ...cardTitleStyle, marginBottom: 0 }}>Registros de wearable</h3>
+        <select value={dias} onChange={(e) => setDias(Number(e.target.value))} style={{ ...inputStyle, height: 34, width: 160 }}>
+          <option value={7}>Últimos 7 días</option>
+          <option value={30}>Últimos 30 días</option>
+          <option value={90}>Últimos 90 días</option>
+        </select>
+      </div>
+      {isLoading ? (
+        <p style={{ fontSize: 13, color: "var(--eph-muted)", margin: 0 }}>Cargando…</p>
+      ) : registros.length === 0 ? (
+        <p style={{ fontSize: 13, color: "var(--eph-muted)", margin: 0 }}>Sin registros de wearable en este periodo.</p>
+      ) : (
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+            <thead>
+              <tr>
+                {WEARABLE_TABLE_HEADERS.map((h) => (
+                  <th key={h} style={{ textAlign: "left", padding: "6px 10px", fontFamily: "var(--font-jetbrains-mono), ui-monospace, monospace",
+                    fontSize: 10, fontWeight: 400, letterSpacing: "0.1em",
+                    color: "var(--eph-muted)", textTransform: "uppercase", borderBottom: "1px solid var(--eph-line)" }}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {registros.map((m) => (
+                <tr key={m.id} style={{ borderBottom: "1px solid var(--eph-line)" }}>
+                  <td style={{ padding: "8px 10px", color: "var(--eph-text)" }}>{formatFechaWearable(m.fecha)}</td>
+                  <td style={{ padding: "8px 10px", color: "var(--eph-text)" }}>{DISPOSITIVO_LABELS[m.dispositivo as Dispositivo] ?? m.dispositivo}</td>
+                  <td style={{ padding: "8px 10px", color: "var(--eph-text)" }}>{formatMinutosWearable(m.suenoTotalMinutos)}</td>
+                  <td style={{ padding: "8px 10px", color: "var(--eph-text)" }}>{m.suenoScore ?? "—"}</td>
+                  <td style={{ padding: "8px 10px", color: "var(--eph-text)" }}>{m.fcReposo ?? "—"}</td>
+                  <td style={{ padding: "8px 10px", color: "var(--eph-text)" }}>{m.hrvNocturno ?? "—"}</td>
+                  <td style={{ padding: "8px 10px", color: "var(--eph-text)" }}>{m.recoveryScore ?? "—"}</td>
+                  <td style={{ padding: "8px 10px", color: "var(--eph-text)" }}>{m.readinessScore ?? "—"}</td>
+                  <td style={{ padding: "8px 10px", color: "var(--eph-text)" }}>{m.pasos ?? "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function CheckinsComplianceCard({ clientId }: { clientId: string }) {
@@ -487,6 +560,8 @@ export default function AdminClientDetail({ clientId }: { clientId: string }) {
             )}
           </div>
       </div>
+
+      <WearableRecordsCard clientId={clientId} />
 
       {(client.client_type || client.clientType) === "mentoring" && <CheckinsComplianceCard clientId={clientId} />}
 
