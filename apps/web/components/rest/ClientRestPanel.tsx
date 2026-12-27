@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import useSWR from 'swr';
-import { getMetricas, getWearableEstado, syncWearable, type WearableMetrica, type WearableEstado, type Dispositivo } from '../../lib/wearable-client';
+import { getMetricas, getWearableEstado, syncWearable, DISPOSITIVO_LABELS, type WearableMetrica, type WearableEstado, type Dispositivo } from '../../lib/wearable-client';
 import { getProtocol, type SleepProtocol } from '../../lib/sleep-client';
 import { fetchClient } from '../../lib/clients-client';
 import { PermissionDeniedError } from '../../lib/api-client';
@@ -102,7 +102,7 @@ function SyncNowButton({ hasDevice, onSyncNow, syncing, syncMessage }: SyncContr
   );
 }
 
-function SyncHero({ latest, ultimaSync, hasDevice, onSyncNow, syncing, syncMessage }: { latest: WearableMetrica | null; ultimaSync: string | null } & SyncControlProps) {
+function SyncHero({ latest, ultimaSync, deviceLabel, hasDevice, onSyncNow, syncing, syncMessage }: { latest: WearableMetrica | null; ultimaSync: string | null; deviceLabel: string } & SyncControlProps) {
   if (!latest) {
     return (
       <div className="relative mt-8 mb-5 overflow-hidden rounded-[0] p-7" style={{ background: 'var(--eph-surface)', color: 'var(--eph-text)' }}>
@@ -111,7 +111,7 @@ function SyncHero({ latest, ultimaSync, hasDevice, onSyncNow, syncing, syncMessa
           style={{ background: 'radial-gradient(circle, color-mix(in srgb, var(--eph-accent) 18%, transparent) 0%, transparent 70%)' }}
         />
         <SyncNowButton hasDevice={hasDevice} onSyncNow={onSyncNow} syncing={syncing} syncMessage={syncMessage} />
-        <EmptyState message="Aún no hay datos sincronizados desde tu Oura Ring." />
+        <EmptyState message={hasDevice ? `Aún no hay datos sincronizados desde tu ${deviceLabel}.` : 'Conecta un wearable en Baseline para ver tus datos de sueño.'} />
       </div>
     );
   }
@@ -133,7 +133,7 @@ function SyncHero({ latest, ultimaSync, hasDevice, onSyncNow, syncing, syncMessa
       />
       <div className="relative z-10 mb-4 flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.1em]" style={{ color: 'var(--eph-accent)' }}>
         <span className="inline-flex items-center gap-1.5">
-          <SyncIcon /> Sincronizado con Oura {ultimaSync ? `· ${formatRelativeSync(ultimaSync)}` : ''}
+          <SyncIcon /> Sincronizado con {deviceLabel} {ultimaSync ? `· ${formatRelativeSync(ultimaSync)}` : ''}
         </span>
         <span className="normal-case tracking-normal" style={{ color: 'var(--eph-muted)' }}>Anoche</span>
       </div>
@@ -329,10 +329,14 @@ async function fetchRestBundle(clientId: string) {
     }),
     fetchClient(clientId).catch(() => null),
   ]);
-  const oura = estados.find((w) => w.dispositivo === 'oura');
   return {
     metrics: metricasRes.data,
-    ultimaSync: oura?.ultimaSync ?? null,
+    // Antes se asumía Oura a secas (`estados.find(w => w.dispositivo ===
+    // 'oura')`) — un cliente con Polar/WHOOP conectado nunca tenía
+    // `ultimaSync`, aunque sí estuviera sincronizando. Se manda el estado
+    // completo y se resuelve cuál es "el dispositivo" (y su última sync)
+    // donde se sabe con cuál coincide la fila de datos que se muestra.
+    estados,
     dispositivosConectados: estados.map((w) => w.dispositivo),
     protocol: sleepProtocol,
     mentoring: isMentoringClient(client?.clientType),
@@ -437,7 +441,11 @@ export function ClientRestPanel({ clientId }: { clientId: string }) {
   useEffect(() => {
     if (!data || autoSyncedRef.current || data.dispositivosConectados.length === 0) return;
     autoSyncedRef.current = true;
-    if (data.ultimaSync && isSameLocalDay(new Date(data.ultimaSync), new Date())) return;
+    // La más reciente de TODOS los dispositivos conectados (antes miraba solo
+    // Oura) — si ya hay una sync de hoy en cualquiera, no hace falta repetirla.
+    const ultimasSyncs = data.estados.map((w) => w.ultimaSync).filter((s): s is string => s != null);
+    const masReciente = ultimasSyncs.length > 0 ? ultimasSyncs.reduce((a, b) => (a > b ? a : b)) : null;
+    if (masReciente && isSameLocalDay(new Date(masReciente), new Date())) return;
     void syncAndRetryUntilReady(data.dispositivosConectados, 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, clientId, mutate]);
@@ -470,22 +478,32 @@ export function ClientRestPanel({ clientId }: { clientId: string }) {
   }
   if (!data) return null;
 
-  const { metrics, ultimaSync, dispositivosConectados, protocol, mentoring } = data;
+  const { metrics, estados, dispositivosConectados, protocol, mentoring } = data;
   // data llega ordenada desc por fecha (ver wearable.service.ts). La fecha
   // más reciente puede tener readiness pero todavía no el detalle de sueño
-  // (Oura suele publicarlo más tarde que el puntaje de readiness) — nunca
-  // mostrar esa fila parcial como "Anoche": se toma la más reciente que
-  // realmente tenga sueño registrado, y el resto queda como línea base.
-  const latestIndex = metrics.findIndex((m) => m.suenoTotalMinutos != null);
+  // (Oura suele publicarlo más tarde que el puntaje de readiness; Polar a
+  // veces ya trae una entrada placeholder en ceros para "hoy" antes de que
+  // el dispositivo termine de sincronizar la noche a su nube) — nunca
+  // mostrar esa fila parcial/vacía como "Anoche": se toma la más reciente
+  // que realmente tenga sueño registrado (minutos > 0), y el resto queda
+  // como línea base.
+  const latestIndex = metrics.findIndex((m) => m.suenoTotalMinutos != null && m.suenoTotalMinutos > 0);
   const latest = latestIndex >= 0 ? metrics[latestIndex] : null;
   const previous = latestIndex >= 0 ? metrics.filter((_, i) => i !== latestIndex) : metrics;
   const trendPoints = [...metrics].reverse();
+  // La etiqueta y la hora de "última sync" corresponden al dispositivo real
+  // de la fila que se muestra (o, si todavía no hay ninguna fila de sueño
+  // completa, al primer wearable conectado) — nunca "Oura" a secas.
+  const deviceKey = (latest?.dispositivo ?? dispositivosConectados[0]) as Dispositivo | undefined;
+  const deviceLabel = deviceKey ? (DISPOSITIVO_LABELS[deviceKey] ?? deviceKey) : 'tu wearable';
+  const ultimaSync = (deviceKey ? estados.find((w) => w.dispositivo === deviceKey)?.ultimaSync : null) ?? null;
 
   const body = (
     <div>
       <SyncHero
         latest={latest}
         ultimaSync={ultimaSync}
+        deviceLabel={deviceLabel}
         hasDevice={dispositivosConectados.length > 0}
         onSyncNow={() => runSync(dispositivosConectados)}
         syncing={syncing}

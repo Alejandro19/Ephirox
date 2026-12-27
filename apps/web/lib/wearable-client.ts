@@ -12,6 +12,19 @@ async function authorizedRequest<T>(path: string, method: string, body?: unknown
 
 export type Dispositivo = 'garmin' | 'whoop' | 'oura' | 'polar';
 
+// Nombre para mostrar de cada wearable — fuente única para cualquier panel
+// que necesite decir "Sincronizado con X" según el dispositivo que el
+// cliente tenga conectado de verdad (antes algunos paneles asumían "Oura"
+// a secas, sin mirar cuál era el conectado).
+// Mismos nombres que ya usa Module10 (onboarding) para estos dispositivos —
+// no "Oura"/"Polar" a secas, el nombre completo del producto.
+export const DISPOSITIVO_LABELS: Record<Dispositivo, string> = {
+  garmin: 'Garmin',
+  whoop: 'WHOOP',
+  oura: 'Oura Ring',
+  polar: 'Polar Loop',
+};
+
 export type WearableEstado = {
   dispositivo: Dispositivo;
   conectado: boolean;

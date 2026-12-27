@@ -141,6 +141,18 @@ describe('ClientRestPanel', () => {
     expect(await screen.findByText('Aún no hay datos sincronizados desde tu Oura Ring.')).toBeInTheDocument();
   });
 
+  // Bug real: el panel asumía "Oura" sin importar cuál wearable estuviera
+  // conectado de verdad — un cliente con Polar Loop nunca veía su propio
+  // dispositivo reflejado acá, aunque sus datos sí se mostraran bien.
+  it('names the actual connected device (not always "Oura") in the sync label, matching whichever wearable the data came from', async () => {
+    const polarMetrics: wearableClient.WearableMetrica[] = [
+      { ...sampleMetrics[0], id: 'p1', dispositivo: 'polar' },
+    ];
+    mockFetches({ metrics: polarMetrics, dispositivosConectados: ['polar'] });
+    render(<ClientRestPanel clientId="client-1" />);
+    expect(await screen.findByText(/Sincronizado con Polar Loop/)).toBeInTheDocument();
+  });
+
   it('locks the module behind an overlay for a non-mentoring client', async () => {
     const user = userEvent.setup();
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
