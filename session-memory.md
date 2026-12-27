@@ -1,6 +1,6 @@
 # session-memory.md
 
-> **Última actualización:** 2026-09-13
+> **Última actualización:** 2026-12-27
 > **Propósito:** Resumen ejecutivo por sesión (orden cronológico) y plan de continuidad inmediato para la siguiente sesión.
 
 ---
@@ -1163,7 +1163,25 @@ Tanda larga de fixes/pedidos encadenados sobre la landing, mismo patrón de veri
   - Antes de integrar una API externa de un wearable (o cualquier proveedor con docs dispersas), vale la pena bajar el spec oficial completo (`curl`/`WebFetch` a un `.yaml`/`.json` crudo) y leerlo con `grep`/`sed` en vez de confiar en un resumen de una sola pasada — un resumidor puede simplificar de más y afirmar cosas que no están en el documento (acá dijo "deprecado" algo que seguía vigente).
   - `new URL(path, base)` con un `path` absoluto (empieza con `/`) descarta el query string y el hash del `base` por las reglas normales de resolución de URLs — hay que copiar `.search` a mano si se necesita conservarlo en una reescritura de middleware.
 
-## Próximas actividades — Siguiente sesión (actualizada 2026-09-03, 2026-09-04, 2026-09-12, 2026-09-13, 2026-09-15, 2026-09-16, 2026-09-24, 2026-09-27, 2026-10-08)
+### 8. Continuación 2026-10-08 (sigue) → 2026-12-27 — Renovación manual de membresía desde el admin, 2 bugs reales de Polar/WHOOP encontrados al probar con el Polar Loop físico, y tabla de registros de wearable en el admin
+
+- **Corrección a la sección 7:** lo que ahí se describió como "se corrigió llamando a `getPerfil()` en el callback" quedó **superado por un hallazgo posterior, más preciso** (ver abajo) — Polar no tiene ningún `GET /v3/users` para leer perfil; el paso real y obligatorio es `POST /v3/users` (registrar al usuario), que es además la única fuente del `polar-user-id`.
+
+- **Renovación manual de membresía desde el admin (pedido explícito — extender a un cliente real a una fecha puntual, y preguntar si había forma de hacerlo sin pedírselo a Claude cada vez):** se encontró que `PATCH /api/clients/:id/renew-plan` ya existía completo en el backend (válida fecha explícita o `duration_days` restringido a 30/90 por `RenewPlanPatchSchema`) pero **sin ningún consumidor en el frontend** — el admin solo podía *ver* la fecha de vencimiento, no tocarla. Se agregó en `AdminClientDetail.tsx`: botón "Fecha específica" (abre el form de dos fechas, ya existía la idea pero no la UI) + dos botones nuevos de un clic, **"+30 días"** y **"+90 días"**, que renuevan siempre desde hoy — pensados explícitamente para que Alejandro reactive una membresía vencida las veces que haga falta, sin que eso reemplace el form de fecha puntual. `isPlanExpired()` es puramente por fecha (`planEndDate` vs. hoy), así que extender la fecha alcanza para "reactivar" un cliente, sin tocar ningún campo de `status` aparte.
+
+- **Dos bugs reales de Polar, encontrados al fin con un Polar Loop físico probando en producción (no en teoría):**
+  1. **`sync=error` al conectar:** la llamada rota a `getPerfil()` (`GET /v3/users`, que no existe en la API real de Polar) se reemplazó por `registrarUsuario()` (`POST /v3/users`, paso obligatorio documentado en el `swagger.yaml` oficial — sin este registro, *cualquier* endpoint posterior responde 403). Esta llamada es también la única fuente real del `polar-user-id` (no hay un GET de perfil aparte). 409 = "ya registrado", se trata como no-fatal.
+  2. **`"value.toISOString is not a function"` al sincronizar, ya con el registro corregido:** `horaDormir`/`horaDespertar` se mandaban como string ISO a una columna `timestamp` de Drizzle — confirmado con un script desechable (`tsx` + `postgres`) contra la base real que un `timestamp` exige un objeto `Date` de verdad (`new Date(...)`), a diferencia de una columna `date` (sin `{mode}`), que sí acepta un string plano sin problema. Corregido en `polar.service.ts` y, a pedido explícito ("corrigelo en polar y whoop"), también en `whoop.service.ts` — tenía exactamente el mismo patrón roto, sin que nadie lo hubiera notado porque ninguna sincronización real de sueño de WHOOP se había probado todavía.
+
+- **El módulo Sleep (`ClientRestPanel.tsx`) decía siempre "Oura" sin importar el dispositivo real conectado** (`estados.find(w => w.dispositivo === 'oura')`, hardcodeado) — con el Polar Loop ya sincronizando datos reales, el panel seguía mostrando el mensaje de "sincroniza ahora" de Oura. Se agregó `DISPOSITIVO_LABELS` en `wearable-client.ts` (fuente única del nombre visible de cada wearable: Garmin/WHOOP/"Oura Ring"/"Polar Loop") y el panel ahora identifica el dispositivo real de la fila de datos que muestra (o el primero conectado si no hay ninguna fila todavía). De paso, un segundo bug relacionado: Polar manda una fila "placeholder" del día en curso con `suenoScore:0, suenoTotalMinutos:0` (confirmado con una consulta directa a la base) antes de terminar de sincronizar la noche completa a la nube — el filtro de "última noche" solo chequeaba `!= null`, así que mostraba esa fila vacía en vez de la última noche real. Se corrigió exigiendo además `suenoTotalMinutos > 0`.
+
+- **Nueva tabla "Registros de wearable" en el admin** (pedido explícito, para poder comparar visualmente qué tan fidedigna es la sincronización entre fechas): tarjeta nueva en `AdminClientDetail.tsx` con selector de 7/30/90 días, reusando el endpoint ya existente `GET /api/clients/:id/wearable/metricas` (antes sin ningún consumidor para ver filas crudas en el admin) — columnas Fecha/Dispositivo/Sueño total/Sueño score/FC reposo/HRV/Recovery/Readiness/Pasos, sin filtrar por dispositivo conectado hoy (muestra también filas de un wearable ya desconectado, a propósito, para poder comparar histórico).
+
+- **Aprendizaje nuevo:** `fecha` de `wearable_metricas` es un `date` puro (`"YYYY-MM-DD"`), no un timestamp — formatearlo con `new Date(fecha)` a secas se interpreta como medianoche UTC y en cualquier zona horaria detrás de UTC (Bogotá incluida) muestra un día antes del real. Hay que anclarlo a medianoche local con `new Date(`${fecha}T00:00:00`)` antes de formatear (mismo truco que ya usaba `ClientRestPanel.tsx`, ahora repetido también en `AdminClientDetail.tsx`).
+
+- **Pendiente de Alejandro:** volver a conectar/sincronizar el Polar Loop ahora que los 2 bugs de registro y timestamp están corregidos, y confirmar en el módulo Sleep que dice "Polar Loop" (no "Oura") con datos reales de la última noche completa, no en ceros.
+
+## Próximas actividades — Siguiente sesión (actualizada 2026-09-03, 2026-09-04, 2026-09-12, 2026-09-13, 2026-09-15, 2026-09-16, 2026-09-24, 2026-09-27, 2026-10-08, 2026-12-27)
 
 ### Actividad 1 — Confirmar que el login desde el celular ya funciona
 
@@ -1299,8 +1317,11 @@ Iniciar sesión con `demo-cliente@latribu.test` → Evolution → pestaña "Repo
 ### Actividad 32 — Verificar en navegador/celular real todo el trabajo de landing de esta sesión (actualizada 2026-10-08, parcialmente resuelta)
 De lo pendiente del 2026-09-27: el botón de WhatsApp y la "franja blanca" de la imagen del tablero ya se confirmaron y corrigieron con capturas reales de celular (ver sección 7 — la causa final fue el rebote elástico de Safari iOS, `overscroll-behavior-x`). Sigue sin confirmarse en navegador real: la posición final del Hero en escritorio (sección 7, sin `max-width:1180px`); el cuestionario y el reporte completo del Executive Score con el copy nuevo ("Descubre tu Executive Score", pregunta 15 reescrita); el PDF descargado; que el correo de notificación de leads corporativos llegue a `contacto@ephirox.com` vía Resend; los efectos de scroll-reveal de los kickers (sección 7).
 
-### Actividad 33 — Probar la sincronización real de Polar con un Polar Loop físico (nueva, 2026-10-08)
-`sincronizarPolar` ya trae datos reales (sueño + nightly recharge, ver sección 7) — falta la prueba de punta a punta con el dispositivo que Alejandro ya tiene. Antes de probar: (a) confirmar en el panel de Polar (admin.polaraccesslink.com) que el Redirect URI registrado sea exactamente `https://api.ephirox.com/api/wearable/polar/callback`; (b) confirmar que `POLAR_CLIENT_ID`/`POLAR_CLIENT_SECRET` en Railway coincidan con los de local; (c) si Polar exige un webhook registrado explícitamente por API (no solo por dashboard), confirmar si ya se hizo ese registro alguna vez. Después, conectar el dispositivo desde el onboarding ("Polar Loop") y confirmar que aparezcan datos reales en el dashboard, no solo el estado "conectado".
+### Actividad 33 — Confirmar la sincronización real de Polar con el Polar Loop físico, ya con los 2 bugs corregidos (actualizada 2026-12-27)
+Con el Polar Loop físico ya en mano, se encontraron y corrigieron 2 bugs reales al probar de punta a punta (ver sección 8): el registro obligatorio del usuario (`sync=error`) y el `timestamp` de Drizzle (`toISOString is not a function`). Falta la confirmación final de Alejandro: reconectar/sincronizar el Polar Loop y verificar en el módulo Sleep que dice "Polar Loop" (no "Oura") con una noche real completa (no en ceros). Sigue sin registrarse el webhook de Polar (`POST /v3/webhooks`, da `POLAR_WEBHOOK_SECRET`) — opcional, hay un cron de respaldo cada 24h que no lo necesita.
+
+### Actividad 34 — Confirmar en navegador real los botones "+30/+90 días" y la tabla de "Registros de wearable" del admin (nueva, 2026-12-27)
+Ambos se agregaron en esta sesión (ver sección 8) con `tsc`/`next build` limpios pero sin verificación visual en un navegador real todavía: (a) los botones de renovación rápida en la tarjeta "Membresía" de `AdminClientDetail.tsx` (probar que +30/+90 reactivan correctamente una membresía ya vencida); (b) la tarjeta "Registros de wearable" (probar el selector de 7/30/90 días y que las fechas no salgan corridas un día).
 
 ## Notas adicionales
 
