@@ -14,6 +14,7 @@ import {
   fetchMembershipPayments,
   approveMembershipPayment,
   resendInvitation,
+  renewPlan,
   approveBaseline,
   approveWearable,
   updateClientPermissions,
@@ -114,6 +115,10 @@ export default function AdminClientDetail({ clientId }: { clientId: string }) {
   const [sector, setSector] = useState("");
   const [savingSegmentation, setSavingSegmentation] = useState(false);
   const [resendingInvitation, setResendingInvitation] = useState(false);
+  const [showRenewForm, setShowRenewForm] = useState(false);
+  const [renewStart, setRenewStart] = useState("");
+  const [renewEnd, setRenewEnd] = useState("");
+  const [renewingPlan, setRenewingPlan] = useState(false);
   const [labPanels, setLabPanels] = useState<LabPanel[]>([]);
   const [approvingBaseline, setApprovingBaseline] = useState(false);
   const [approvingWearable, setApprovingWearable] = useState(false);
@@ -235,6 +240,26 @@ export default function AdminClientDetail({ clientId }: { clientId: string }) {
     } finally { setResendingInvitation(false); }
   };
 
+  const handleOpenRenewForm = () => {
+    // Precarga con las fechas actuales (si hay) para que "extender" por
+    // defecto sea editar el vencimiento, no empezar en blanco.
+    setRenewStart(client?.planStartDate || "");
+    setRenewEnd(client?.planEndDate || "");
+    setShowRenewForm(true);
+  };
+
+  const handleRenewPlan = async () => {
+    if (!renewStart || !renewEnd) { showToast("Completa las dos fechas.", "error"); return; }
+    setRenewingPlan(true);
+    try {
+      setClient(await renewPlan(clientId, { planStartDate: renewStart, planEndDate: renewEnd }));
+      showToast("Membresía actualizada.", "success");
+      setShowRenewForm(false);
+    } catch (e: unknown) {
+      showToast(e instanceof Error ? e.message : "Error.", "error");
+    } finally { setRenewingPlan(false); }
+  };
+
   const handleApproveBaseline = async () => {
     setApprovingBaseline(true);
     try { setClient(await approveBaseline(clientId)); showToast("Baseline aprobado.", "success"); }
@@ -342,7 +367,38 @@ export default function AdminClientDetail({ clientId }: { clientId: string }) {
 
       {/* Membresía card */}
       <div style={cardStyle}>
-          <h3 style={cardTitleStyle}>Membresía</h3>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+            <h3 style={cardTitleStyle}>Membresía</h3>
+            {!showRenewForm && (
+              <button onClick={handleOpenRenewForm}
+                style={{ ...pillButtonStyle, border: "1px solid var(--eph-line-2)",
+                  background: "transparent", color: "var(--eph-body)" }}>
+                Extender membresía</button>
+            )}
+          </div>
+          {showRenewForm && (
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-end", gap: 12, margin: "10px 0 16px" }}>
+              <label style={{ display: "grid", gap: 4 }}>
+                <span style={labelStyle}>Inicio</span>
+                <input type="date" value={renewStart} onChange={(e) => setRenewStart(e.target.value)}
+                  style={{ ...inputStyle, height: 36 }} />
+              </label>
+              <label style={{ display: "grid", gap: 4 }}>
+                <span style={labelStyle}>Vence</span>
+                <input type="date" value={renewEnd} onChange={(e) => setRenewEnd(e.target.value)}
+                  style={{ ...inputStyle, height: 36 }} />
+              </label>
+              <button onClick={handleRenewPlan} disabled={renewingPlan}
+                style={{ ...pillButtonStyle, border: "1px solid var(--eph-accent)",
+                  background: "var(--eph-accent)", color: "var(--eph-ink)",
+                  cursor: renewingPlan ? "not-allowed" : "pointer" }}>
+                {renewingPlan ? "Guardando…" : "Guardar"}</button>
+              <button onClick={() => setShowRenewForm(false)} disabled={renewingPlan}
+                style={{ ...pillButtonStyle, border: "1px solid var(--eph-line-2)",
+                  background: "transparent", color: "var(--eph-body)" }}>
+                Cancelar</button>
+            </div>
+          )}
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))", gap: 14 }}>
             <div>
               <span style={labelStyle}>Plan contratado</span>
