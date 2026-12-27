@@ -122,8 +122,13 @@ export async function sincronizarWhoop(clienteId: string): Promise<{ sincronizad
         suenoProfundoMinutos: Math.round((st.total_slow_wave_sleep_time_milli || 0) / 60000),
         suenoRemMinutos: Math.round((st.total_rem_sleep_time_milli || 0) / 60000),
         suenoPerformance: s.score?.sleep_performance_percentage ?? null,
-        horaDormir: s.start ?? null,
-        horaDespertar: s.end ?? null,
+        // horaDormir/horaDespertar son columnas timestamp — drizzle exige un
+        // Date real acá (mapToDriverValue llama value.toISOString() sin
+        // comprobar el tipo primero): un string, aunque sea ISO-8601 válido,
+        // revienta con "value.toISOString is not a function" (mismo bug ya
+        // confirmado y corregido en polar.service.ts contra la base real).
+        horaDormir: s.start ? new Date(s.start) : null,
+        horaDespertar: s.end ? new Date(s.end) : null,
         tasaRespiratoria: s.score?.respiratory_rate ?? null,
         rawData: { ...(base(fecha).rawData as object), sleep: s },
       });
