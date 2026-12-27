@@ -103,11 +103,18 @@ export async function callback(req: Request, res: Response) {
       await ouraService.sincronizarOura(clienteId);
     } else if (dispositivo === 'polar') {
       const tokenData = await polarService.intercambiarToken(code!);
-      // Sin esto, wearableTokens.polarUserId quedaba siempre null — el
-      // webhook de Polar (wearable-webhook.controller.ts) busca al cliente
-      // por ese id para decidir a quién re-sincronizar, así que nunca
-      // encontraba a nadie y el re-sync automático nunca disparaba.
-      const perfil = await polarService.getPerfil(tokenData.access_token);
+      // Paso obligatorio de AccessLink antes de poder leer cualquier dato
+      // del usuario (ver polar.service.ts::registrarUsuario) — de paso trae
+      // el polar-user-id; sin él, wearableTokens.polarUserId quedaba null y
+      // el webhook de Polar nunca encontraba a qué cliente re-sincronizar.
+      // 409 = ya registrado (reconectar, o un intento previo que falló más
+      // adelante) — no es un error real, se sigue sin el id nuevo.
+      let perfil: { 'polar-user-id'?: number } = {};
+      try {
+        perfil = await polarService.registrarUsuario(tokenData.access_token, clienteId);
+      } catch (e) {
+        if (!(e instanceof polarService.PolarUserAlreadyRegisteredError)) throw e;
+      }
       await wearableService.guardarToken({
         clienteId, dispositivo: 'polar', accessToken: tokenData.access_token,
         refreshToken: tokenData.refresh_token, expiresIn: tokenData.expires_in,

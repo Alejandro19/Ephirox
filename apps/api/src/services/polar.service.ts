@@ -21,6 +21,12 @@ const POLAR_TOKEN_URL = 'https://polarremote.com/v2/oauth2/token';
 type PolarTokenResponse = { access_token: string; refresh_token?: string; expires_in?: number };
 type PolarPerfil = { 'polar-user-id'?: number };
 
+// 409 = "User already registered to partner or duplicated member-id" — pasa
+// si el cliente ya se había registrado antes (reconectar, o un intento
+// previo que falló después de este paso). No es un error real: el usuario
+// YA está registrado, que es justo lo que este paso busca lograr.
+export class PolarUserAlreadyRegisteredError extends Error {}
+
 type PolarSleep = {
   date: string;
   sleep_start_time?: string;
@@ -68,9 +74,24 @@ async function getTokenValido(clienteId: string): Promise<string> {
   return tokenData.accessToken;
 }
 
-export async function getPerfil(accessToken: string): Promise<PolarPerfil> {
-  const res = await fetch(`${POLAR_BASE_URL}/users`, { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } });
-  if (!res.ok) throw new Error(`Polar profile fetch failed: ${res.status}`);
+// Paso obligatorio de AccessLink, documentado explícitamente en su swagger.yaml
+// oficial ("Register user": "Once partner has been authorized by user, partner
+// must register the user before being able to access its data") — sin esto,
+// CUALQUIER otra llamada (sleep, nightly-recharge, hasta el perfil) responde
+// 403. No existe un GET /v3/users "a secas" para leer el perfil del usuario
+// autenticado (lo que hacía el código anterior, por error) — polar-user-id se
+// obtiene de la RESPUESTA de este registro, nunca de una lectura aparte.
+// member-id es un identificador propio (nunca el de Polar) — se usa el id del
+// cliente en nuestra base para poder correlacionar si hiciera falta.
+export async function registrarUsuario(accessToken: string, memberId: string): Promise<PolarPerfil> {
+  const res = await fetch(`${POLAR_BASE_URL}/users`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ 'member-id': memberId }),
+  });
+  if (res.status === 409) throw new PolarUserAlreadyRegisteredError();
+  if (!res.ok) throw new Error(`Polar user registration failed: ${res.status}`);
+  if (res.status === 204) return {};
   return res.json();
 }
 
