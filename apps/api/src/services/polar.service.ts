@@ -132,8 +132,14 @@ export async function sincronizarPolar(clienteId: string): Promise<{ sincronizad
           (s.light_sleep ?? 0) + (s.deep_sleep ?? 0) + (s.rem_sleep ?? 0) + (s.unrecognized_sleep_stage ?? 0)
         ),
         suenoDespiertoMinutos: secsToMins(s.total_interruption_duration),
-        horaDormir: s.sleep_start_time ?? null,
-        horaDespertar: s.sleep_end_time ?? null,
+        // horaDormir/horaDespertar son columnas timestamp — drizzle exige un
+        // Date real acá (mapToDriverValue llama value.toISOString() sin
+        // comprobar el tipo primero): un string, aunque sea ISO-8601 válido,
+        // revienta con "value.toISOString is not a function" (confirmado
+        // contra la base real antes de este fix). .date() en cambio sí
+        // acepta string sin problema — por eso `fecha` más abajo no se toca.
+        horaDormir: s.sleep_start_time ? new Date(s.sleep_start_time) : null,
+        horaDespertar: s.sleep_end_time ? new Date(s.sleep_end_time) : null,
         rawData: { ...(base(fecha).rawData as object), sleep: s },
       });
     }
